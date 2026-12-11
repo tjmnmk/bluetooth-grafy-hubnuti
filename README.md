@@ -7,7 +7,7 @@ do SQLite a generuje statický `www/data.json`, který servíruje nginx spolu s
 ```
 collector/   BLE sběr (bleak) -> SQLite -> www/data.json (zápis přes .tmp + rename)
 www/         statický web (bez knihoven a CDN)
-deploy/      šablony pro nginx a systemd
+deploy/      nginx vhost a systemd služba
 tools/       diagnostika pásu (probe_treadmill.py)
 tests/       testy bez Bluetooth
 ```
@@ -51,8 +51,13 @@ journalctl -u grafy-collector -f
 
 ### nginx
 
-Vyplň `deploy/nginx.conf.template` (`__WEBROOT__` = absolutní cesta k `www/`), ulož do
-`/etc/nginx/sites-available/`, symlinkni do `sites-enabled/` a `sudo nginx -t && sudo systemctl reload nginx`.
+`deploy/nginx-vhost-grafy-hubnuti.conf` je vhost (server blok), ne hlavní konfigurace:
+
+```sh
+sudo cp deploy/nginx-vhost-grafy-hubnuti.conf /etc/nginx/sites-available/grafy-hubnuti
+sudo ln -s /etc/nginx/sites-available/grafy-hubnuti /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+```
 
 Když je repo v domovském adresáři, nginx (`www-data`) potřebuje průchod:
 `chmod o+x /home/grafy-vaha` (a čitelné `www/`, což s výchozí umask je).
