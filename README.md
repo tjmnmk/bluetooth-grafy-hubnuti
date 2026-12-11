@@ -6,7 +6,7 @@ do SQLite a generuje statický `www/data.json`, který servíruje nginx spolu s
 
 ```
 collector/   BLE sběr (bleak) -> SQLite -> www/data.json (zápis přes .tmp + rename)
-www/         statický web (bez knihoven a CDN)
+www/         statický web, grafy přes Chart.js 4.6.3 (lokálně ve www/vendor/, MIT), bez CDN
 deploy/      nginx vhost a systemd služba
 tools/       diagnostika pásu (probe_treadmill.py)
 tests/       testy bez Bluetooth

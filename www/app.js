@@ -1,10 +1,22 @@
 "use strict";
 
+/* global Chart */
+
 const DAY = 86400;
 const TREND_DAYS = 7;
 const REFRESH_MS = 60_000;
-const SVG_NS = "http://www.w3.org/2000/svg";
-const MARGIN = { left: 40, right: 12, top: 8, bottom: 24 };
+const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+
+// --- odhad hmotnosti ------------------------------------------------------
+// Výdej = 1,2 × BMR (Mifflin-St Jeor; sedavý režim vč. ~3 000 kroků a trávení)
+//       + kroky nad tento základ × 0,000375 kcal/kg/krok (~0,5 kcal/kg/km, krok 0,75 m).
+// Pás se nepřičítá - jeho kroky jsou v PLAN.stepsPerDay.
+const PROFILE = { heightCm: 178, birthYear: 1993, male: true };
+const PLAN = { intakeKcal: 6500 / 4.184, stepsPerDay: 10000, days: 180 };
+const BASE_ACTIVITY = 1.2;
+const BASELINE_STEPS = 3000;
+const KCAL_PER_KG_PER_STEP = 0.000375;
+const KCAL_PER_KG_FAT = 7700;
 
 const fmt = {
   kg: new Intl.NumberFormat("cs-CZ", { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
@@ -19,8 +31,8 @@ const fmt = {
 };
 
 const $ = (id) => document.getElementById(id);
-const tooltip = $("tooltip");
 const state = { data: null, days: Number(localStorage.getItem("days") ?? 30) };
+const charts = {};
 
 // --- čas ------------------------------------------------------------------
 
@@ -73,6 +85,25 @@ function withTrend(weights) {
   return out;
 }
 
+function dailyExpenditure(kg, age) {
+  const bmr = 10 * kg + 6.25 * PROFILE.heightCm - 5 * age + (PROFILE.male ? 5 : -161);
+  const extraSteps = Math.max(0, PLAN.stepsPerDay - BASELINE_STEPS);
+  return BASE_ACTIVITY * bmr + extraSteps * KCAL_PER_KG_PER_STEP * kg;
+}
+
+/** Den po dni od posledního 7denního průměru; výdej se přepočítává s klesající hmotností. */
+function projection(startTs, startKg) {
+  const out = [{ ts: startTs, kg: startKg }];
+  let kg = startKg;
+  for (let day = 1; day <= PLAN.days; day++) {
+    const ts = addDays(startTs, day);
+    const age = toDate(ts).getFullYear() - PROFILE.birthYear;
+    kg -= (dailyExpenditure(kg, age) - PLAN.intakeKcal) / KCAL_PER_KG_FAT;
+    out.push({ ts, kg });
+  }
+  return out;
+}
+
 function buildBuckets(sessions, from, to, weekly) {
   const keyOf = weekly ? startOfWeek : startOfDay;
   const step = weekly ? 7 : 1;
@@ -121,7 +152,9 @@ function renderWeightTile(weights) {
   }
   const [ts, kg] = weights.at(-1);
   setValue(value, fmt.kg.format(kg), "kg");
-  meta.textContent = fmt.dateTime.format(toDate(ts));
+  const lastAvg = withTrend(weights).at(-1);
+  const end = projection(lastAvg.ts, lastAvg.avg).at(-1);
+  meta.textContent = `${fmt.dateTime.format(toDate(ts))} · odhad za ${PLAN.days} dní ${fmt.kg.format(end.kg)} kg`;
 
   const prev = weights.slice(0, -1).filter(([t]) => t >= ts - TREND_DAYS * DAY);
   if (!prev.length) {
@@ -192,79 +225,78 @@ function renderTable(container, headers, rows, emptyText = "Žádná data.") {
 
 // --- grafy: společné ------------------------------------------------------
 
-function svg(tag, attrs, parent) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
-  if (parent) parent.append(el);
-  return el;
+function themeColors() {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name) => css.getPropertyValue(name).trim();
+  return {
+    surface: v("--surface"),
+    text: v("--text-primary"),
+    textSecondary: v("--text-secondary"),
+    grid: v("--grid"),
+    axis: v("--axis"),
+    border: v("--border"),
+    series1: v("--series-1"),
+    series2: v("--series-2"),
+  };
 }
 
-function prepareChart(container, label, emptyText, hasData) {
-  container.replaceChildren();
+/** Zruší starý graf v kontejneru; vrátí nový canvas, nebo null a zobrazí hlášku. */
+function mountCanvas(key, container, hasData, emptyText) {
+  charts[key]?.destroy();
+  delete charts[key];
   if (!hasData) {
     const p = document.createElement("p");
     p.className = "empty";
     p.textContent = emptyText;
-    container.append(p);
+    container.replaceChildren(p);
     return null;
   }
-  const w = container.clientWidth;
-  const h = container.clientHeight;
-  const root = svg("svg", { viewBox: `0 0 ${w} ${h}`, role: "img", "aria-label": label }, container);
+  const canvas = document.createElement("canvas");
+  container.replaceChildren(canvas);
+  return canvas;
+}
+
+function baseOptions(c) {
   return {
-    root, w, h,
-    plotW: w - MARGIN.left - MARGIN.right,
-    plotH: h - MARGIN.top - MARGIN.bottom,
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: false,
+    interaction: { mode: "nearest", axis: "x", intersect: false },
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        backgroundColor: c.surface,
+        titleColor: c.text,
+        bodyColor: c.text,
+        borderColor: c.border,
+        borderWidth: 1,
+        padding: 8,
+        usePointStyle: true,
+        boxPadding: 4,
+      },
+    },
   };
 }
 
-function niceStep(range, count) {
-  const raw = range / count;
-  const mag = 10 ** Math.floor(Math.log10(raw));
-  const norm = raw / mag;
-  const step = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
-  return step * mag;
+function yScale(c, extra) {
+  return {
+    grid: { color: c.grid },
+    border: { display: false },
+    ticks: { color: c.textSecondary },
+    ...extra,
+  };
 }
 
-function linearTicks(min, max, count) {
-  if (max - min < 1e-9) {
-    min -= 1;
-    max += 1;
-  }
-  const step = niceStep(max - min, count);
-  const lo = Math.floor(min / step) * step;
-  const hi = Math.ceil(max / step) * step;
-  const ticks = [];
-  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Number(v.toFixed(6)));
-  return { lo, hi, step, ticks };
-}
-
-function drawYAxis(c, y, sy, format) {
-  const g = svg("g", { class: "grid" }, c.root);
-  for (const v of y.ticks) {
-    const py = sy(v);
-    svg("line", { x1: MARGIN.left, x2: c.w - MARGIN.right, y1: py, y2: py }, g);
-    const t = svg("text", { class: "tick", x: MARGIN.left - 6, y: py + 4, "text-anchor": "end" }, c.root);
-    t.textContent = format(v);
-  }
-}
-
-function drawXLabel(c, x, label) {
-  let anchor = "middle";
-  if (x > c.w - MARGIN.right - 24) anchor = "end";
-  const t = svg("text", { class: "tick", x, y: c.h - 6, "text-anchor": anchor }, c.root);
-  t.textContent = label;
-}
-
-function timeTicks(t0, t1, plotW) {
-  const maxTicks = Math.max(2, Math.floor(plotW / 70));
+/** Popisky časové osy zarovnané na půlnoc / začátek týdne / měsíce. */
+function timeTicks(t0, t1, widthPx) {
+  const maxTicks = Math.max(2, Math.floor(widthPx / 70));
   const spanDays = (t1 - t0) / DAY;
   const ticks = [];
   const dayStep = [1, 2, 3, 7, 14].find((s) => spanDays / s <= maxTicks);
   if (dayStep) {
     let t = dayStep >= 7 ? startOfWeek(t0) : startOfDay(t0);
     while (t < t0) t = addDays(t, dayStep);
-    for (; t <= t1; t = addDays(t, dayStep)) ticks.push({ t, label: fmt.dayMonth.format(toDate(t)) });
+    for (; t <= t1; t = addDays(t, dayStep)) ticks.push({ value: t, label: fmt.dayMonth.format(toDate(t)) });
     return ticks;
   }
   const monthStep = [1, 2, 3, 6, 12].find((s) => spanDays / (s * 30.44) <= maxTicks) ?? 24;
@@ -273,108 +305,130 @@ function timeTicks(t0, t1, plotW) {
   d.setMonth(d.getMonth() + 1);
   while (d.getMonth() % Math.min(monthStep, 12)) d.setMonth(d.getMonth() + 1);
   for (; fromDate(d) <= t1; d.setMonth(d.getMonth() + monthStep)) {
-    ticks.push({ t: fromDate(d), label: fmt.monthYear.format(d) });
+    ticks.push({ value: fromDate(d), label: fmt.monthYear.format(d) });
   }
   return ticks;
 }
 
-/** Hover/tap: najde nejbližší bod podle x a zavolá onActive(index, event) / onActive(null). */
-function bindHover(c, xs, onActive) {
-  const overlay = svg("rect", {
-    x: MARGIN.left, y: MARGIN.top, width: c.plotW, height: c.plotH, fill: "transparent",
-  }, c.root);
-  const handle = (evt) => {
-    const box = c.root.getBoundingClientRect();
-    const px = (evt.clientX - box.left) * (c.w / box.width);
-    let best = 0;
-    for (let i = 1; i < xs.length; i++) {
-      if (Math.abs(xs[i] - px) < Math.abs(xs[best] - px)) best = i;
-    }
-    onActive(best, evt);
-  };
-  overlay.addEventListener("pointermove", handle);
-  overlay.addEventListener("pointerdown", handle);
-  overlay.addEventListener("pointerleave", (evt) => {
-    if (evt.pointerType === "mouse") onActive(null);
-  });
-}
-
-function showTooltip(evt, title, lines) {
-  const strong = document.createElement("strong");
-  strong.textContent = title;
-  tooltip.replaceChildren(strong);
-  for (const line of lines) {
-    const div = document.createElement("div");
-    div.textContent = line;
-    tooltip.append(div);
-  }
-  tooltip.hidden = false;
-  const r = tooltip.getBoundingClientRect();
-  let x = evt.clientX + 12;
-  let y = evt.clientY - r.height - 12;
-  if (x + r.width > window.innerWidth - 8) x = evt.clientX - r.width - 12;
-  if (y < 8) y = evt.clientY + 16;
-  tooltip.style.left = `${Math.max(8, x)}px`;
-  tooltip.style.top = `${y}px`;
-}
-
-function hideTooltip() {
-  tooltip.hidden = true;
-}
+/** Svislá čára "dnes" v grafu hmotnosti. */
+const todayLinePlugin = {
+  id: "todayLine",
+  afterDatasetsDraw(chart, _args, opts) {
+    if (opts.x == null) return;
+    const x = chart.scales.x.getPixelForValue(opts.x);
+    const { top, bottom, left, right } = chart.chartArea;
+    if (x < left || x > right) return;
+    const ctx = chart.ctx;
+    ctx.save();
+    ctx.strokeStyle = opts.color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, top);
+    ctx.lineTo(x, bottom);
+    ctx.stroke();
+    ctx.fillStyle = opts.textColor;
+    ctx.font = `11px ${FONT}`;
+    ctx.fillText("dnes", x + 4, top + 10);
+    ctx.restore();
+  },
+};
 
 // --- graf hmotnosti -------------------------------------------------------
 
-function renderWeightChart(points, t0, t1) {
-  const c = prepareChart($("weight-chart"), "Graf hmotnosti", "V tomto období žádné vážení.",
-    points.length > 0);
-  if (!c) return;
+/** points = vážení v období (s 7denním průměrem), proj = odhad od posledního průměru, nebo null. */
+function renderWeightChart(points, proj, t0, now) {
+  const canvas = mountCanvas("weight", $("weight-chart"), points.length > 0 || proj !== null,
+    "V tomto období žádné vážení.");
+  if (!canvas) return;
+  const c = themeColors();
+  const t1 = proj ? Math.max(now, proj.at(-1).ts) : now;
+  const options = baseOptions(c);
 
-  const vals = points.flatMap((p) => [p.kg, p.avg]);
-  const y = linearTicks(Math.min(...vals) - 0.3, Math.max(...vals) + 0.3, 4);
-  const sx = (ts) => MARGIN.left + ((ts - t0) / (t1 - t0)) * c.plotW;
-  const sy = (v) => MARGIN.top + c.plotH - ((v - y.lo) / (y.hi - y.lo)) * c.plotH;
+  options.scales = {
+    x: {
+      type: "linear",
+      min: t0,
+      max: t1,
+      grid: { display: false },
+      border: { color: c.axis },
+      afterBuildTicks: (axis) => {
+        axis.ticks = timeTicks(t0, t1, axis.chart.chartArea?.width || axis.chart.width);
+      },
+      ticks: {
+        color: c.textSecondary,
+        autoSkip: false,
+        maxRotation: 0,
+        callback(value, index, ticks) {
+          return ticks[index]?.label ?? "";
+        },
+      },
+    },
+    y: yScale(c, {
+      grace: "5%",
+      ticks: { color: c.textSecondary, callback: (v) => fmt.kg.format(v) },
+    }),
+  };
+  options.plugins.todayLine = { x: t1 > now ? now : null, color: c.axis, textColor: c.textSecondary };
+  options.plugins.tooltip.callbacks = {
+    title: (items) => {
+      const it = items[0];
+      return (it.dataset.forecast ? fmt.date : fmt.dateTime).format(toDate(it.parsed.x));
+    },
+    label: (it) => `${it.dataset.label}: ${fmt.kg.format(it.parsed.y)} kg`,
+  };
 
-  drawYAxis(c, y, sy, (v) => (y.step < 1 ? fmt.kg : fmt.int).format(v));
-  for (const { t, label } of timeTicks(t0, t1, c.plotW)) drawXLabel(c, sx(t), label);
-  const bottom = MARGIN.top + c.plotH;
-  svg("line", { class: "baseline", x1: MARGIN.left, x2: c.w - MARGIN.right, y1: bottom, y2: bottom }, c.root);
-
-  const cross = svg("line", { class: "crosshair", y1: MARGIN.top, y2: bottom, visibility: "hidden" }, c.root);
-  if (points.length > 1) {
-    const d = points.map((p, i) => `${i ? "L" : "M"}${sx(p.ts).toFixed(1)},${sy(p.avg).toFixed(1)}`).join("");
-    svg("path", { class: "trend", d }, c.root);
+  const datasets = [
+    {
+      label: "Vážení",
+      data: points.map((p) => ({ x: p.ts, y: p.kg })),
+      showLine: false,
+      pointRadius: 4,
+      pointHoverRadius: 6,
+      pointBackgroundColor: c.series1,
+      pointBorderColor: c.surface,
+      pointBorderWidth: 2,
+      order: 0,
+    },
+    {
+      label: "Průměr 7 dní",
+      data: points.map((p) => ({ x: p.ts, y: p.avg })),
+      showLine: true,
+      borderColor: c.series2,
+      borderWidth: 2,
+      pointRadius: 0,
+      pointHoverRadius: 0,
+      pointStyle: "line",
+      order: 1,
+    },
+  ];
+  if (proj) {
+    datasets.push({
+      label: "Odhad",
+      forecast: true,
+      data: proj.map((p) => ({ x: p.ts, y: p.kg })),   // začíná posledním průměrem
+      showLine: true,
+      borderColor: c.series2,
+      borderWidth: 2,
+      borderDash: [6, 4],
+      pointRadius: 0,
+      pointHoverRadius: 4,
+      pointHoverBackgroundColor: c.series2,
+      pointHoverBorderColor: c.surface,
+      pointHoverBorderWidth: 2,
+      pointStyle: "line",
+      order: 2,
+    });
   }
-  const dots = points.map((p) => svg("circle", { class: "dot", cx: sx(p.ts), cy: sy(p.kg), r: 4 }, c.root));
 
-  let active = null;
-  bindHover(c, points.map((p) => sx(p.ts)), (i, evt) => {
-    if (active !== null) dots[active].classList.remove("active");
-    active = i;
-    if (i === null) {
-      cross.setAttribute("visibility", "hidden");
-      hideTooltip();
-      return;
-    }
-    const p = points[i];
-    dots[i].classList.add("active");
-    cross.setAttribute("x1", sx(p.ts));
-    cross.setAttribute("x2", sx(p.ts));
-    cross.setAttribute("visibility", "visible");
-    showTooltip(evt, fmt.dateTime.format(toDate(p.ts)), [
-      `${fmt.kg.format(p.kg)} kg`,
-      `průměr 7 dní ${fmt.kg.format(p.avg)} kg`,
-    ]);
+  charts.weight = new Chart(canvas, {
+    type: "scatter",
+    data: { datasets },
+    options,
+    plugins: [todayLinePlugin],
   });
 }
 
 // --- graf kalorií ---------------------------------------------------------
-
-function barPath(x, base, w, h, r) {
-  r = Math.min(r, w / 2, h);
-  const top = base - h;
-  return `M${x},${base}V${top + r}A${r},${r} 0 0 1 ${x + r},${top}`
-    + `H${x + w - r}A${r},${r} 0 0 1 ${x + w},${top + r}V${base}Z`;
-}
 
 function bucketTitle(b, weekly) {
   if (!weekly) return fmt.date.format(toDate(b.start));
@@ -390,39 +444,47 @@ function bucketSummary(b) {
 }
 
 function renderKcalChart(buckets, weekly) {
-  const c = prepareChart($("kcal-chart"), "Graf spálených kalorií", "V tomto období žádný trénink.",
-    buckets.some((b) => b.count > 0));
-  if (!c) return;
+  const canvas = mountCanvas("kcal", $("kcal-chart"), buckets.some((b) => b.count > 0),
+    "V tomto období žádný trénink.");
+  if (!canvas) return;
+  const c = themeColors();
+  const options = baseOptions(c);
+  options.interaction = { mode: "index", intersect: false };
+  options.scales = {
+    x: {
+      grid: { display: false },
+      border: { color: c.axis },
+      ticks: { color: c.textSecondary, maxRotation: 0, autoSkip: true, autoSkipPadding: 16 },
+    },
+    y: yScale(c, {
+      beginAtZero: true,
+      ticks: { color: c.textSecondary, precision: 0, callback: (v) => fmt.int.format(v) },
+    }),
+  };
+  options.plugins.tooltip.usePointStyle = false;
+  options.plugins.tooltip.displayColors = false;
+  options.plugins.tooltip.callbacks = {
+    title: (items) => bucketTitle(buckets[items[0].dataIndex], weekly),
+    label: (it) => bucketSummary(buckets[it.dataIndex]),
+  };
 
-  const y = linearTicks(0, Math.max(...buckets.map((b) => b.kcal)), 4);
-  const band = c.plotW / buckets.length;
-  const barW = Math.max(1, Math.min(24, band - 2));
-  const cx = (i) => MARGIN.left + band * (i + 0.5);
-  const sy = (v) => MARGIN.top + c.plotH - (v / y.hi) * c.plotH;
-  const base = sy(0);
-
-  drawYAxis(c, y, sy, (v) => fmt.int.format(v));
-  const every = Math.max(1, Math.ceil(56 / band));
-  buckets.forEach((b, i) => {
-    if ((buckets.length - 1 - i) % every === 0) drawXLabel(c, cx(i), fmt.dayMonth.format(toDate(b.start)));
-  });
-
-  const bars = buckets.map((b, i) => {
-    if (b.kcal <= 0) return null;
-    return svg("path", { class: "bar", d: barPath(cx(i) - barW / 2, base, barW, base - sy(b.kcal), 4) }, c.root);
-  });
-  svg("line", { class: "baseline", x1: MARGIN.left, x2: c.w - MARGIN.right, y1: base, y2: base }, c.root);
-
-  let active = null;
-  bindHover(c, buckets.map((_, i) => cx(i)), (i, evt) => {
-    bars[active]?.classList.remove("active");
-    active = i;
-    if (i === null) {
-      hideTooltip();
-      return;
-    }
-    bars[i]?.classList.add("active");
-    showTooltip(evt, bucketTitle(buckets[i], weekly), bucketSummary(buckets[i]));
+  charts.kcal = new Chart(canvas, {
+    type: "bar",
+    data: {
+      labels: buckets.map((b) => fmt.dayMonth.format(toDate(b.start))),
+      datasets: [{
+        label: "kcal",
+        data: buckets.map((b) => b.kcal),
+        backgroundColor: c.series1,
+        hoverBackgroundColor: c.series1,
+        borderRadius: 4,
+        borderSkipped: "start",
+        maxBarThickness: 24,
+        categoryPercentage: 0.9,
+        barPercentage: 0.9,
+      }],
+    },
+    options,
   });
 }
 
@@ -431,11 +493,13 @@ function renderKcalChart(buckets, weekly) {
 function renderCharts() {
   const d = state.data;
   if (!d) return;
-  hideTooltip();
   const { from, to } = currentRange();
 
-  const points = withTrend(d.weights).filter((p) => p.ts >= from);
-  renderWeightChart(points, from, to);
+  const trend = withTrend(d.weights);
+  const last = trend.at(-1);
+  const proj = last ? projection(last.ts, last.avg) : null;
+  const points = trend.filter((p) => p.ts >= from);
+  renderWeightChart(points, proj, from, to);
   renderTable($("weight-table"), ["Datum", "kg", "Průměr 7 dní"],
     points.slice().reverse().map((p) => [
       fmt.dateTime.format(toDate(p.ts)), fmt.kg.format(p.kg), fmt.kg.format(p.avg),
@@ -495,26 +559,11 @@ function setupRanges() {
   }
 }
 
-function setupResize() {
-  let lastWidth = 0;
-  let pending = false;
-  new ResizeObserver(() => {
-    const width = $("weight-chart").clientWidth;
-    if (width === lastWidth || pending) return;
-    lastWidth = width;
-    pending = true;
-    requestAnimationFrame(() => {
-      pending = false;
-      renderCharts();
-    });
-  }).observe($("weight-chart"));
-}
+Chart.defaults.font.family = FONT;
+Chart.defaults.font.size = 11;
 
 setupRanges();
-setupResize();
-document.addEventListener("pointerdown", (evt) => {
-  if (!evt.target.closest(".chart")) hideTooltip();
-});
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderCharts);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") load();
 });

@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>Hubnutí</title>
 <link rel="stylesheet" href="style.css">
+<script src="vendor/chart.umd.min.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -42,6 +43,7 @@
     <ul class="legend">
       <li><span class="key key-dot"></span>Vážení</li>
       <li><span class="key key-line"></span>Průměr za 7 dní</li>
+      <li><span class="key key-dash"></span>Odhad (6,5 MJ, 10 000 kroků denně)</li>
     </ul>
     <div class="chart" id="weight-chart"></div>
     <details>
@@ -66,6 +68,5 @@
 
   <p class="error" id="error" hidden></p>
 </main>
-<div class="tooltip" id="tooltip" role="status" hidden></div>
 </body>
 </html>
