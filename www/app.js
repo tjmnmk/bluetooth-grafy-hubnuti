@@ -328,7 +328,7 @@ const todayLinePlugin = {
     ctx.stroke();
     ctx.fillStyle = opts.textColor;
     ctx.font = `11px ${FONT}`;
-    ctx.fillText("dnes", x + 4, top + 10);
+    ctx.fillText("dnes", x + 4, bottom - 4);
     ctx.restore();
   },
 };
@@ -365,7 +365,7 @@ function renderWeightChart(points, proj, t0, now) {
     },
     y: yScale(c, {
       grace: "5%",
-      ticks: { color: c.textSecondary, callback: (v) => fmt.kg.format(v) },
+      ticks: { color: c.textSecondary, callback: (v) => (Number.isInteger(v) ? fmt.int : fmt.kg).format(v) },
     }),
   };
   options.plugins.todayLine = { x: t1 > now ? now : null, color: c.axis, textColor: c.textSecondary };
@@ -497,7 +497,9 @@ function renderCharts() {
 
   const trend = withTrend(d.weights);
   const last = trend.at(-1);
-  const proj = last ? projection(last.ts, last.avg) : null;
+  // V grafu odhad na polovinu zvoleného období (max PLAN.days), ať nepřebije skutečná data.
+  const forecastDays = Math.min(PLAN.days, Math.max(7, Math.round((to - from) / DAY / 2)));
+  const proj = last ? projection(last.ts, last.avg).slice(0, forecastDays + 1) : null;
   const points = trend.filter((p) => p.ts >= from);
   renderWeightChart(points, proj, from, to);
   renderTable($("weight-table"), ["Datum", "kg", "Průměr 7 dní"],
