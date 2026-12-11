@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# grafy-hubnuti
+data/*
+!data/.gitkeep
+www/data.json
+www/data.json.tmp

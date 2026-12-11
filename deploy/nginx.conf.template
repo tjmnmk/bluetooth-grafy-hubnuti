@@ -1,0 +1,38 @@
+# Šablona pro nginx. Nahraď:
+#   __SERVER_NAME__  jméno serveru (např. grafy.lan nebo _)
+#   __WEBROOT__      absolutní cesta k adresáři www/ v repu
+# a ulož do /etc/nginx/sites-available/, symlink do sites-enabled/.
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name __SERVER_NAME__;
+
+    root __WEBROOT__;
+    index index.html;
+    charset utf-8;
+
+    # Soubory se mění bez změny jména -> vždy revalidovat (ETag/Last-Modified, většinou 304).
+    add_header Cache-Control "no-cache" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Content-Security-Policy "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
+
+    gzip on;
+    gzip_types application/json application/javascript text/css image/svg+xml;
+    gzip_min_length 512;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    # Rozepsaný export (data.json.tmp) a skryté soubory nevydávat.
+    location ~ (\.tmp$|/\.) {
+        return 404;
+    }
+
+    # Mimo data.json a statiku tu nic není; ostatní metody nepotřebujeme.
+    if ($request_method !~ ^(GET|HEAD)$) {
+        return 405;
+    }
+}

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Hubnutí</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1>Hubnutí</h1>
+    <p class="updated" id="updated"></p>
+  </header>
+
+  <section class="tiles" aria-label="Aktuální hodnoty">
+    <article class="tile">
+      <h2 class="tile-label">Hmotnost</h2>
+      <p class="tile-value" id="weight-value">–</p>
+      <p class="tile-delta" id="weight-delta"></p>
+      <p class="tile-meta" id="weight-meta"></p>
+    </article>
+    <article class="tile">
+      <h2 class="tile-label">Poslední trénink</h2>
+      <p class="tile-value" id="kcal-value">–</p>
+      <p class="tile-delta" id="kcal-detail"></p>
+      <p class="tile-meta" id="kcal-meta"></p>
+    </article>
+  </section>
+
+  <nav class="ranges" aria-label="Období">
+    <button type="button" data-days="30" aria-pressed="true">30 dní</button>
+    <button type="button" data-days="90" aria-pressed="false">90 dní</button>
+    <button type="button" data-days="365" aria-pressed="false">Rok</button>
+    <button type="button" data-days="0" aria-pressed="false">Vše</button>
+  </nav>
+
+  <section class="card">
+    <h2>Hmotnost (kg)</h2>
+    <ul class="legend">
+      <li><span class="key key-dot"></span>Vážení</li>
+      <li><span class="key key-line"></span>Průměr za 7 dní</li>
+    </ul>
+    <div class="chart" id="weight-chart"></div>
+    <details>
+      <summary>Tabulka</summary>
+      <div class="table-wrap" id="weight-table"></div>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2 id="kcal-title">Spálené kalorie na pásu</h2>
+    <div class="chart" id="kcal-chart"></div>
+    <details>
+      <summary>Tabulka</summary>
+      <div class="table-wrap" id="kcal-table"></div>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>Poslední tréninky</h2>
+    <div class="table-wrap" id="sessions-table"></div>
+  </section>
+
+  <p class="error" id="error" hidden></p>
+</main>
+<div class="tooltip" id="tooltip" role="status" hidden></div>
+</body>
+</html>

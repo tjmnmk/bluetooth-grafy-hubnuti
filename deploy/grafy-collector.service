@@ -1,0 +1,31 @@
+# Ulož jako /etc/systemd/system/grafy-collector.service, pak:
+#   systemctl daemon-reload && systemctl enable --now grafy-collector
+
+[Unit]
+Description=Sber dat z vahy a pasu (BLE) do SQLite
+After=bluetooth.target
+Wants=bluetooth.target
+
+[Service]
+Type=simple
+User=grafy-vaha
+SupplementaryGroups=bluetooth
+WorkingDirectory=/home/grafy-vaha/bluetooth-grafy-hubnuti
+ExecStart=python -m collector run --db /home/grafy-vaha/bluetooth-grafy-hubnuti/data/grafy.sqlite --www /home/grafy-vaha/bluetooth-grafy-hubnuti/www --scale-mac C8:0F:10:C7:8B:3E
+Restart=always
+RestartSec=10
+UMask=0022
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/grafy-vaha/bluetooth-grafy-hubnuti/data /home/grafy-vaha/bluetooth-grafy-hubnuti/www
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
