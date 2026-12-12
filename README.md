@@ -62,6 +62,25 @@ sudo nginx -t && sudo systemctl reload nginx
 Když je repo v domovském adresáři, nginx (`www-data`) potřebuje průchod:
 `chmod o+x /home/grafy-vaha` (a čitelné `www/`, což s výchozí umask je).
 
+### Ikona a instalace na plochu
+
+Ikona je ve `www/icon.svg` (pro Android navíc `www/icon-maskable.svg`). Manifest je
+`www/manifest.webmanifest`. iOS a některé launchery chtějí PNG. To se vygeneruje
+jednou (stačí jakýkoli stroj s `librsvg2-bin`) a commitne se:
+
+```sh
+cd www
+rsvg-convert -w 180 -h 180 icon-maskable.svg -o apple-touch-icon.png   # iOS si rohy zaoblí sám
+rsvg-convert -w 192 -h 192 icon.svg -o icon-192.png
+rsvg-convert -w 512 -h 512 icon.svg -o icon-512.png
+rsvg-convert -w 512 -h 512 icon-maskable.svg -o icon-maskable-512.png
+```
+
+- **iPhone (Safari):** Sdílet → Přidat na plochu. Funguje i přes http, otevírá se bez lišty prohlížeče.
+- **Android (Chrome):** přes http jde jen „Přidat na plochu“ jako zástupce. Plnohodnotná
+  instalace (samostatné okno) vyžaduje HTTPS, např. přes Tailscale (`tailscale serve`)
+  nebo reverzní proxy s certifikátem.
+
 ## Testy
 
 ```sh
